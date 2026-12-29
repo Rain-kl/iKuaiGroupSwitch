@@ -884,6 +884,11 @@ impl GroupSwitchApp {
                                         soft_pill(ui, "同步中…", p.text_secondary, p.surface);
                                     }
                                 });
+                                if dev.randomized_mac {
+                                    ui.text("提示：随机 MAC 切换网络后会生成新设备，建议在家庭 Wi-Fi 中关闭「私有无线局域网地址 / 随机 MAC」。")
+                                        .text_size(11.5)
+                                        .text_color(p.warning);
+                                }
                                 if dev.online {
                                     ui.text(format_args!(
                                         "↑ {}  ↓ {}  ·  累计 ↑{} ↓{}  ·  连接 {}",

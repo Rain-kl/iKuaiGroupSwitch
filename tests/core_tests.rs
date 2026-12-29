@@ -2,7 +2,7 @@ use ikuai_group_switch::ikuai::{
     IpObjectMutation, build_five_tuple_create_payload, build_five_tuple_update_payload,
     build_ip_object_payload, build_static_dhcp_payload, parse_dhcp_leases, parse_dhcp_statics,
     parse_envelope, parse_five_tuple_rules, parse_ip_objects, parse_online_clients,
-    plan_ip_object_mutation,
+    plan_ip_object_mutation, unique_static_tagname,
 };
 use ikuai_group_switch::model::{AppConfig, is_randomized_mac, merge_devices, normalize_mac};
 use serde_json::json;
@@ -221,5 +221,40 @@ fn plan_ip_object_mutation_deletes_empty_unreferenced_group() {
         plan_ip_object_mutation(Some(&referenced[0]), &[], false)
             .unwrap_err()
             .contains("引用")
+    );
+}
+
+#[test]
+fn unique_static_tagname_avoids_collisions() {
+    let existing = parse_dhcp_statics(&[
+        json!({
+            "id": 4,
+            "ip_addr": "10.0.0.104",
+            "mac": "f6:30:9c:27:00:eb",
+            "tagname": "OnePlus-13T",
+            "enabled": "yes",
+            "interface": "lan1"
+        }),
+        json!({
+            "id": 5,
+            "ip_addr": "10.0.0.106",
+            "mac": "2a:9d:a6:d7:f2:10",
+            "tagname": "oneplus-13t_1fd1cb",
+            "enabled": "yes",
+            "interface": "lan1"
+        }),
+    ]);
+
+    assert_eq!(
+        unique_static_tagname("iPad", "36:31:3b:b5:a5:c0", &existing),
+        "iPad"
+    );
+    assert_eq!(
+        unique_static_tagname("OnePlus-13T", "0c:bd:75:1f:d1:cb", &existing),
+        "OnePlus-13T_1fd1cb_2"
+    );
+    assert_eq!(
+        unique_static_tagname("OnePlus-13T", "aa:bb:cc:dd:ee:ff", &existing),
+        "OnePlus-13T_ddeeff"
     );
 }

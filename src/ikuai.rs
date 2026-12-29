@@ -280,7 +280,9 @@ impl IkuaiClient {
             let statics = Self::fetch_dhcp_statics(&agent, cfg)?;
             let exists = statics.iter().any(|s| normalize_mac(&s.mac) == mac);
             if !exists {
-                let body = build_static_dhcp_payload(cfg.lan_interface.trim(), &mac, ip, tagname);
+                let unique_tag = unique_static_tagname(tagname, &mac, &statics);
+                let body =
+                    build_static_dhcp_payload(cfg.lan_interface.trim(), &mac, ip, &unique_tag);
                 Self::send_json(&agent, cfg, "POST", "/api/v4.0/network/dhcp/static", &body)?;
             }
         }
@@ -518,6 +520,50 @@ pub fn parse_envelope(status: u16, body: &str, path: &str) -> Result<Value, Stri
         return Err(format!("爱快返回错误 (code={code}): {msg}"));
     }
     Ok(val.get("results").cloned().unwrap_or(Value::Null))
+}
+
+pub fn unique_static_tagname(desired: &str, mac: &str, existing: &[DhcpStaticRaw]) -> String {
+    let base = {
+        let trimmed = desired.trim();
+        if trimmed.is_empty() {
+            "device"
+        } else {
+            trimmed
+        }
+    };
+    let used: BTreeSet<String> = existing
+        .iter()
+        .map(|s| s.tagname.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !used.contains(&base.to_lowercase()) {
+        return base.to_string();
+    }
+
+    let hex: String = mac.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    let suffix = if hex.len() >= 6 {
+        hex[hex.len() - 6..].to_lowercase()
+    } else if !hex.is_empty() {
+        hex.to_lowercase()
+    } else {
+        "dup".to_string()
+    };
+    let prefix: String = base.chars().take(17).collect();
+    let candidate = format!("{prefix}_{suffix}");
+    if !used.contains(&candidate.to_lowercase()) {
+        return candidate;
+    }
+
+    for n in 2..=999 {
+        let suffix_n = format!("_{suffix}_{n}");
+        let max_prefix = 24usize.saturating_sub(suffix_n.chars().count());
+        let p: String = base.chars().take(max_prefix).collect();
+        let next = format!("{p}{suffix_n}");
+        if !used.contains(&next.to_lowercase()) {
+            return next;
+        }
+    }
+    candidate
 }
 
 pub fn build_static_dhcp_payload(interface: &str, mac: &str, ip: &str, tagname: &str) -> Value {
