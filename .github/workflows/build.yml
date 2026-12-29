@@ -2,6 +2,8 @@ name: Build
 
 on:
   push:
+    branches:
+      - "**"
   workflow_dispatch:
 
 concurrency:
@@ -30,3 +32,12 @@ jobs:
     name: Android (arm64-v8a)
     uses: ./.github/workflows/build-android.yml
     secrets: inherit
+
+  release:
+    name: Release
+    needs: [macos, windows, android]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-release.yml
+    with:
+      artifact-prefix: iKuaiGroupSwitch

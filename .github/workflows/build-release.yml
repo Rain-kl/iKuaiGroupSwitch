@@ -1,0 +1,30 @@
+name: Build · Release
+
+on:
+  workflow_call:
+    inputs:
+      artifact-prefix:
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ inputs.artifact-prefix }}-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./release/common/publish.sh release-assets "${{ github.sha }}"
