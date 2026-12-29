@@ -16,8 +16,8 @@ esac
 version="$("$root/release/common/version.sh")"
 binary="$root/target/$target/release/ikuai-group-switch"
 dist="$root/dist"
-app_dir="$dist/iKuaiGroupSwitch.app"
-archive="$dist/iKuaiGroupSwitch-${version}-macos-${arch}.zip"
+app_dir="$dist/IGSwitch.app"
+archive="$dist/IGSwitch-${version}-macos-${arch}.zip"
 
 cargo build --release --locked --target "$target" --bin ikuai-group-switch
 
@@ -33,9 +33,9 @@ cat > "$app_dir/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>iKuai 分组开关</string>
+  <string>IGSwitch</string>
   <key>CFBundleDisplayName</key>
-  <string>iKuai 分组开关</string>
+  <string>IGSwitch</string>
   <key>CFBundleIdentifier</key>
   <string>com.ikuai.groupswitch</string>
   <key>CFBundleExecutable</key>

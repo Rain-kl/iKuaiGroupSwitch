@@ -34,7 +34,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: iKuaiGroupSwitch-${{ steps.setup.outputs.version }}-macos-${{ inputs.arch }}
-          path: dist/iKuaiGroupSwitch-${{ steps.setup.outputs.version }}-macos-${{ inputs.arch }}.zip
+          name: IGSwitch-${{ steps.setup.outputs.version }}-macos-${{ inputs.arch }}
+          path: dist/IGSwitch-${{ steps.setup.outputs.version }}-macos-${{ inputs.arch }}.zip
           if-no-files-found: error
           retention-days: 30

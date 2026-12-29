@@ -7,7 +7,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 android_dir="$root/android"
 dist="$root/dist"
 version="$("$root/release/common/version.sh")"
-output_apk="$dist/iKuaiGroupSwitch-${version}-android-arm64.apk"
+output_apk="$dist/IGSwitch-${version}-android-arm64.apk"
 
 cleanup() {
   rm -f "$android_dir/release.jks" "$android_dir/keystore.properties"

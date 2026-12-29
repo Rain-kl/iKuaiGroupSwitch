@@ -40,4 +40,4 @@ jobs:
       contents: write
     uses: ./.github/workflows/build-release.yml
     with:
-      artifact-prefix: iKuaiGroupSwitch
+      artifact-prefix: IGSwitch

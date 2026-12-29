@@ -399,12 +399,12 @@ impl GroupSwitchApp {
     fn render_top_bar(&mut self, ui: &mut Ui<'_>, p: Palette, compact: bool) {
         let title = if compact {
             match self.tab {
-                Tab::Devices => "iKuai",
+                Tab::Devices => "IGSwitch",
                 Tab::Group => "代理组",
                 Tab::Settings => "设置",
             }
         } else {
-            "iKuai"
+            "IGSwitch"
         };
         let connected = self.cfg.is_connection_configured() && self.snapshot.is_some();
         let rule_enabled = self.snapshot.as_ref().is_some_and(|s| s.group.rule_enabled);

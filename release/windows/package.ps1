@@ -28,7 +28,7 @@ if (-not (Test-Path $binary)) { throw "missing binary: $binary" }
 
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$archive = Join-Path $dist "iKuaiGroupSwitch-$version-windows-$arch.zip"
+$archive = Join-Path $dist "IGSwitch-$version-windows-$arch.zip"
 if (Test-Path $archive) { Remove-Item $archive -Force }
 Compress-Archive -Path $binary -DestinationPath $archive -Force
 

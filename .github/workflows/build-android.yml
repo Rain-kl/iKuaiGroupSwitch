@@ -61,7 +61,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: iKuaiGroupSwitch-${{ steps.setup.outputs.version }}-android-arm64
-          path: dist/iKuaiGroupSwitch-${{ steps.setup.outputs.version }}-android-arm64.apk
+          name: IGSwitch-${{ steps.setup.outputs.version }}-android-arm64
+          path: dist/IGSwitch-${{ steps.setup.outputs.version }}-android-arm64.apk
           if-no-files-found: error
           retention-days: 30

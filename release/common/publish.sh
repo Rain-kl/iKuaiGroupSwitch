@@ -35,7 +35,7 @@ fi
 shopt -s nullglob
 release_files=("$assets_dir"/*)
 tag="$version"
-title="iKuaiGroupSwitch ${version}"
+title="IGSwitch ${version}"
 notes="$(
   echo "Automated build from commit \`${full_sha}\`."
   echo ""
