@@ -241,7 +241,7 @@ fn unique_static_tagname_avoids_collisions() {
             "id": 5,
             "ip_addr": "10.0.0.106",
             "mac": "2a:9d:a6:d7:f2:10",
-            "tagname": "oneplus-13t_1fd1cb",
+            "tagname": "oneplus-13_d1cb",
             "enabled": "yes",
             "interface": "lan1"
         }),
@@ -251,14 +251,15 @@ fn unique_static_tagname_avoids_collisions() {
         unique_static_tagname("iPad", "36:31:3b:b5:a5:c0", &existing),
         "iPad"
     );
-    assert_eq!(
-        unique_static_tagname("OnePlus-13T", "0c:bd:75:1f:d1:cb", &existing),
-        "OnePlus-13T_1fd1cb_2"
-    );
-    assert_eq!(
-        unique_static_tagname("OnePlus-13T", "aa:bb:cc:dd:ee:ff", &existing),
-        "OnePlus-13T_ddeeff"
-    );
+    let collision_2 = unique_static_tagname("OnePlus-13T", "0c:bd:75:1f:d1:cb", &existing);
+    assert_eq!(collision_2, "OnePlus-_d1cb_2");
+    assert!(collision_2.chars().count() <= 15);
+    let collision_1 = unique_static_tagname("OnePlus-13T", "aa:bb:cc:dd:ee:ff", &existing);
+    assert_eq!(collision_1, "OnePlus-13_eeff");
+    assert!(collision_1.chars().count() <= 15);
+    let long = unique_static_tagname("VeryLongDeviceHostname2026", "aa:bb:cc:dd:ee:ff", &[]);
+    assert_eq!(long, "VeryLongDeviceH");
+    assert!(long.chars().count() <= 15);
 }
 
 #[test]

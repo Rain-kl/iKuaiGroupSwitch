@@ -1,6 +1,7 @@
 use crate::model::{
     AppConfig, ClusterSnapshot, DhcpLeaseRaw, DhcpStaticRaw, FiveTupleRuleRaw, IpObjectRaw,
-    OnlineClientRaw, ProxyGroupState, is_valid_ipv4, merge_devices, normalize_mac,
+    MAX_STATIC_TAGNAME_CHARS, OnlineClientRaw, ProxyGroupState, is_valid_ipv4, merge_devices,
+    normalize_mac,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -540,13 +541,11 @@ pub fn parse_envelope(status: u16, body: &str, path: &str) -> Result<Value, Stri
 }
 
 pub fn unique_static_tagname(desired: &str, mac: &str, existing: &[DhcpStaticRaw]) -> String {
-    let base = {
-        let trimmed = desired.trim();
-        if trimmed.is_empty() {
-            "device"
-        } else {
-            trimmed
-        }
+    let raw = desired.trim();
+    let base: String = if raw.is_empty() {
+        "device".to_string()
+    } else {
+        raw.chars().take(MAX_STATIC_TAGNAME_CHARS).collect()
     };
     let used: BTreeSet<String> = existing
         .iter()
@@ -554,18 +553,19 @@ pub fn unique_static_tagname(desired: &str, mac: &str, existing: &[DhcpStaticRaw
         .filter(|s| !s.is_empty())
         .collect();
     if !used.contains(&base.to_lowercase()) {
-        return base.to_string();
+        return base;
     }
 
     let hex: String = mac.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-    let suffix = if hex.len() >= 6 {
-        hex[hex.len() - 6..].to_lowercase()
+    let suffix = if hex.len() >= 4 {
+        hex[hex.len() - 4..].to_lowercase()
     } else if !hex.is_empty() {
         hex.to_lowercase()
     } else {
         "dup".to_string()
     };
-    let prefix: String = base.chars().take(17).collect();
+    let max_prefix = MAX_STATIC_TAGNAME_CHARS.saturating_sub(1 + suffix.chars().count());
+    let prefix: String = base.chars().take(max_prefix).collect();
     let candidate = format!("{prefix}_{suffix}");
     if !used.contains(&candidate.to_lowercase()) {
         return candidate;
@@ -573,11 +573,17 @@ pub fn unique_static_tagname(desired: &str, mac: &str, existing: &[DhcpStaticRaw
 
     for n in 2..=999 {
         let suffix_n = format!("_{suffix}_{n}");
-        let max_prefix = 24usize.saturating_sub(suffix_n.chars().count());
-        let p: String = base.chars().take(max_prefix).collect();
+        let max_p = MAX_STATIC_TAGNAME_CHARS.saturating_sub(suffix_n.chars().count());
+        let p: String = base.chars().take(max_p).collect();
         let next = format!("{p}{suffix_n}");
         if !used.contains(&next.to_lowercase()) {
             return next;
+        }
+    }
+    for n in 1..=9999 {
+        let fallback = format!("d{n}");
+        if !used.contains(&fallback) {
+            return fallback;
         }
     }
     candidate

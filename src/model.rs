@@ -188,6 +188,8 @@ pub struct Device {
     pub connections: u64,
 }
 
+pub const MAX_STATIC_TAGNAME_CHARS: usize = 15;
+
 impl Device {
     pub fn connection_summary(&self) -> String {
         if !self.ssid.is_empty() {
@@ -227,7 +229,7 @@ impl Device {
         let sanitized: String = candidate
             .chars()
             .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
-            .take(20)
+            .take(MAX_STATIC_TAGNAME_CHARS)
             .collect();
         if sanitized.is_empty() {
             let suffix: String = self.mac.chars().filter(|c| c.is_ascii_hexdigit()).collect();
