@@ -83,7 +83,6 @@ iKuaiGroupSwitch/
   - Android 端通过 `cpui::AndroidApp::internal_data_path()`（若可用）或环境变量/应用数据路径持久化配置。
 
 ## 6. 代码与 Git 规范
-
 - 每次功能里程碑完成后执行 `cargo fmt --check`、`cargo clippy --all-targets`、`cargo test` 再提交。
-- Commit message 使用清晰的约定式前缀（`docs:` / `feat:` / `fix:` / `chore:` / `build:`）。
+- 每完成一个功能点或修复须提交 commit, Commit message 使用清晰的约定式前缀（`docs:` / `feat:` / `fix:` / `chore:` / `build:`）。
 - 优先写小而清晰的函数，避免过度抽象；只实现需求文档内的功能，保持代码精简可读。
