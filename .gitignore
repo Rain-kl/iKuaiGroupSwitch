@@ -1,0 +1,28 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Local secrets & configs
+config.json
+config.local.json
+*.env
+.env.*
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/*.iml
+android/app/*.iml
+android/keystore.properties
+*.jks
+*.keystore
+
+# macOS / Editors
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
