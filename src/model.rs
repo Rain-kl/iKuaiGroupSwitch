@@ -16,6 +16,7 @@ pub struct AppConfig {
     pub group_name: String,
     pub rule_name: String,
     pub rule_priority: u32,
+    pub protected_ips: String,
     pub excluded_cidrs: String,
     pub auto_static_dhcp: bool,
     pub refresh_interval_secs: u64,
@@ -34,6 +35,7 @@ impl Default for AppConfig {
             group_name: "proxy_devices".to_string(),
             rule_name: "proxy_to_honk".to_string(),
             rule_priority: 10,
+            protected_ips: String::new(),
             excluded_cidrs: DEFAULT_EXCLUDED_CIDRS.to_string(),
             auto_static_dhcp: true,
             refresh_interval_secs: 0,
@@ -249,7 +251,7 @@ pub struct ProxyGroupState {
     pub rule_priority: u32,
     pub rule_interface: String,
     pub rule_excluded_cidrs: Vec<String>,
-    pub rule_uses_object: bool,
+    pub rule_sources_match: bool,
 }
 
 #[derive(Debug, Clone, Default)]

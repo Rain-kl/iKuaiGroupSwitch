@@ -24,7 +24,7 @@
 2. **极简分组管理（核心职责）**：每台设备只有一个核心开关——**加入代理组 / 移出代理组**。
 3. **自动联动爱快分流**：
    - 将设备加入代理组时：自动确保该 MAC 存在 DHCP 静态绑定（**保持原有网关/DNS 不变**，仅固定当前 IP）→ 将 IP 写入爱快 IP 对象（默认 `proxy_devices`）→ 确保指向 Honk IP（默认 `192.168.61.3`）的 LAN 下一跳五元组分流规则（默认 `proxy_to_honk`）已创建并启用。
-   - 将设备移出代理组时：从 `proxy_devices` 移除该 IP（若分组为空，自动停用 `proxy_to_honk` 规则，避免爱快下发空源规则；已建静态绑定保留，避免 IP 抖动）。
+   - 将设备移出代理组时：从 `proxy_devices` 移除该 IP（同步更新规则中的源 IP 列表。若分组为空，先删除 `proxy_to_honk` 规则，避免爱快下发空源规则；已建静态绑定保留，避免 IP 抖动）。
    - 全程**秒级生效，无需设备重连 Wi-Fi**。
 4. **一键总开关 / 应急全直连**：支持一键暂停/恢复 `proxy_to_honk` 转发规则，当旁路由维护或故障时可立即让代理组全部回到直连。
 5. **跨平台双端一致体验**：同一套 Rust + CPUI 代码同时编译 macOS 原生应用与 Android APK，自适应桌面宽屏与手机窄屏触控操作。
@@ -59,14 +59,15 @@
 | 更新 IP 对象 | `PUT /api/v4.0/ip-objects/{id}` | `{ "group_name":"proxy_devices", "group_value":[{"ip":"..."}] }` |
 | 五元组分流规则列表 | `GET /api/v4.0/routing/five-tuple-rules?limit=200&page=1` | `results.data[]`: `id`, `tagname`, `type`, `interface`, `nexthop`, `src_addr`, `dst_addr`, `dst_addr_inv`, `enabled`, `prio`, `protocol` |
 | 新增五元组分流规则 | `POST /api/v4.0/routing/five-tuple-rules` | 见下方默认模板 |
-| 更新/启停分流规则 | `PUT /api/v4.0/routing/five-tuple-rules/{id}` | 以远端读回字段为基础更新 `nexthop` / `src_addr` / `dst_addr` / `enabled` |
+| 更新分流规则 | `PUT /api/v4.0/routing/five-tuple-rules/{id}` | 以远端读回字段为基础更新 `nexthop` / `src_addr` / `dst_addr` / `enabled` |
+| 暂停分流 | `DELETE /api/v4.0/routing/five-tuple-rules/{id}` | 仅删除本程序管理的指定规则，保留分组，恢复时重新创建 |
 
 ### 默认五元组分流规则模板
 
 ```json
 {
   "tagname": "proxy_to_honk",
-  "comment": "Managed by iKuaiGroupSwitch",
+  "comment": "iKuaiGroupSwitch",
   "type": 1,
   "interface": "lan1",
   "nexthop": "<配置的 Honk IP>",
@@ -75,7 +76,7 @@
   "iface_band": 0,
   "prio": 10,
   "enabled": "yes",
-  "src_addr": { "custom": [], "object": ["<配置的 IP 分组名>"] },
+  "src_addr": { "custom": ["<成员 IPv4 地址>"], "object": [] },
   "src_addr_inv": 0,
   "dst_addr": {
     "custom": [
@@ -97,7 +98,7 @@
 }
 ```
 
-> **兼容性说明**：部分爱快版本若不支持 `src_addr.object` 引用或存在返回字段差异，客户端在创建规则时优先引用 `object: ["proxy_devices"]`；若接口返回错误则自动提示并在必要时回退/展示明确错误信息，方便快速排障。同时客户端在每次写入前都会重新拉取 IP 对象与规则列表，确保与爱快后台保持一致。
+> IP 分组保存成员，规则仅使用逐个列出的 IPv4 地址。禁止下发空源地址、网段、地址范围、LAN 网关、DHCP 网关、DNS、Honk 下一跳和设置中的额外保护地址。写入后核对源地址和转发目标，核对失败时尝试删除本程序管理的规则。
 
 ## 4. 功能需求
 

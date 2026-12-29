@@ -3,6 +3,8 @@ use crate::model::{
     OnlineClientRaw, ProxyGroupState, is_valid_ipv4, merge_devices, normalize_mac,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ureq::Agent;
 use ureq::tls::TlsConfig;
@@ -67,6 +69,11 @@ impl IkuaiClient {
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
                 .send(payload.as_str()),
+            "DELETE" => agent
+                .delete(&url)
+                .header("Authorization", &auth)
+                .header("Accept", "application/json")
+                .call(),
             other => return Err(format!("不支持的 HTTP 方法: {other}")),
         }
         .map_err(|e| format!("请求爱快失败 ({method} {path}): {e}"))?;
@@ -90,11 +97,11 @@ impl IkuaiClient {
         for page in 1..=20 {
             let path = format!("{base_path}?limit={PAGE_LIMIT}&page={page}");
             let results = Self::get_json(agent, cfg, &path)?;
-            let batch = results
-                .get(data_key)
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let batch = match results.get(data_key) {
+                Some(Value::Array(rows)) => rows.clone(),
+                _ if results.get(total_key).and_then(as_u64) == Some(0) => Vec::new(),
+                _ => return Err(format!("爱快未返回有效的 {data_key} 列表 ({base_path})")),
+            };
             let batch_len = batch.len();
             all.extend(batch);
             let total = results
@@ -216,6 +223,7 @@ impl IkuaiClient {
         let group = ProxyGroupState {
             ip_object_id: ip_obj.map(|o| o.id),
             group_name: group_name.to_string(),
+            rule_sources_match: rule.is_some_and(|r| sources_match(r, &member_ips)),
             member_ips,
             orphan_ips,
             rule_id: rule.map(|r| r.id),
@@ -225,7 +233,6 @@ impl IkuaiClient {
             rule_priority: rule.map(|r| r.prio).unwrap_or(cfg.rule_priority),
             rule_interface: rule.map(|r| r.interface.clone()).unwrap_or_default(),
             rule_excluded_cidrs: rule.map(|r| r.dst_custom.clone()).unwrap_or_default(),
-            rule_uses_object: rule.is_some_and(|r| r.src_objects.iter().any(|s| s == group_name)),
         };
 
         Ok(ClusterSnapshot {
@@ -252,21 +259,9 @@ impl IkuaiClient {
         let mac = normalize_mac(mac);
         let agent = Self::build_agent(cfg.insecure_tls);
 
-        if enable && cfg.auto_static_dhcp && !mac.is_empty() {
-            let statics = Self::fetch_dhcp_statics(&agent, cfg)?;
-            let exists = statics.iter().any(|s| normalize_mac(&s.mac) == mac);
-            if !exists {
-                let body = build_static_dhcp_payload(cfg.lan_interface.trim(), &mac, ip, tagname);
-                Self::send_json(&agent, cfg, "POST", "/api/v4.0/network/dhcp/static", &body)?;
-            }
-        }
-
         let objects = Self::fetch_ip_objects(&agent, cfg)?;
-        let rules = Self::fetch_five_tuple_rules(&agent, cfg)?;
         let group_name = cfg.group_name.trim();
         let existing_obj = objects.iter().find(|o| o.group_name == group_name);
-        let existing_rule = rules.iter().find(|r| r.tagname == cfg.rule_name.trim());
-
         let mut next_ips = existing_obj.map(|o| o.ips.clone()).unwrap_or_default();
         if enable {
             if !next_ips.iter().any(|x| x == ip) {
@@ -276,57 +271,43 @@ impl IkuaiClient {
             next_ips.retain(|x| x != ip);
         }
 
-        if !enable && next_ips.is_empty() {
-            // Disable the forwarding rule first before clearing the IP group.
-            if let Some(rule) = existing_rule
-                && rule.enabled
-            {
-                let payload = build_five_tuple_update_payload(rule, cfg, false);
-                Self::send_json(
-                    &agent,
-                    cfg,
-                    "PUT",
-                    &format!("/api/v4.0/routing/five-tuple-rules/{}", rule.id),
-                    &payload,
-                )?;
+        let existing_rule = Self::managed_rule(&agent, cfg)?;
+        let resume = enable || existing_rule.as_ref().is_some_and(|r| r.enabled);
+        if resume && !next_ips.is_empty() {
+            Self::validate_sources(&agent, cfg, &next_ips)?;
+        }
+        if enable && cfg.auto_static_dhcp && !mac.is_empty() {
+            let statics = Self::fetch_dhcp_statics(&agent, cfg)?;
+            let exists = statics.iter().any(|s| normalize_mac(&s.mac) == mac);
+            if !exists {
+                let body = build_static_dhcp_payload(cfg.lan_interface.trim(), &mac, ip, tagname);
+                Self::send_json(&agent, cfg, "POST", "/api/v4.0/network/dhcp/static", &body)?;
             }
-            if let Some(obj) = existing_obj {
-                let payload = build_ip_object_payload(group_name, &next_ips);
-                // Some iKuai builds reject empty group_value; ignore only if the rule is already off.
-                if let Err(err) = Self::send_json(
-                    &agent,
-                    cfg,
-                    "PUT",
-                    &format!("/api/v4.0/ip-objects/{}", obj.id),
-                    &payload,
-                ) && existing_rule.is_none()
-                {
-                    return Err(err);
-                }
-            }
-            return Self::fetch_snapshot_with_agent(&agent, cfg);
         }
 
+        // Remove the live rule before clearing the last member, even on firmware
+        // that reports a stale rule as disabled.
+        if existing_rule.is_some() && (!resume || next_ips.is_empty()) {
+            Self::pause(&agent, cfg)?;
+        }
         let obj_payload = build_ip_object_payload(group_name, &next_ips);
         match existing_obj {
-            Some(obj) => {
-                Self::send_json(
-                    &agent,
-                    cfg,
-                    "PUT",
-                    &format!("/api/v4.0/ip-objects/{}", obj.id),
-                    &obj_payload,
-                )?;
+            Some(obj) if obj.ips != next_ips => {
+                let path = format!("/api/v4.0/ip-objects/{}", obj.id);
+                Self::send_json(&agent, cfg, "PUT", &path, &obj_payload)?;
             }
-            None => {
+            None if enable => {
                 Self::send_json(&agent, cfg, "POST", "/api/v4.0/ip-objects", &obj_payload)?;
             }
+            _ => {}
         }
-
-        if enable {
-            Self::ensure_rule(&agent, cfg, existing_rule, true)?;
+        let actual = Self::members(&agent, cfg)?;
+        if !same_ips(&actual, &next_ips) {
+            return Err("爱快分组与预期不一致，请刷新后检查分组和规则".into());
         }
-
+        if resume && !actual.is_empty() {
+            Self::apply_rule(&agent, cfg, &actual)?;
+        }
         Self::fetch_snapshot_with_agent(&agent, cfg)
     }
 
@@ -334,70 +315,171 @@ impl IkuaiClient {
         self.set_device_proxy(cfg, "", ip, "", false)
     }
 
+    fn members(agent: &Agent, cfg: &AppConfig) -> Result<Vec<String>, String> {
+        Ok(Self::fetch_ip_objects(agent, cfg)?
+            .into_iter()
+            .find(|o| o.group_name == cfg.group_name.trim())
+            .map(|o| o.ips)
+            .unwrap_or_default())
+    }
+
+    fn validate_sources(agent: &Agent, cfg: &AppConfig, ips: &[String]) -> Result<(), String> {
+        let lan = Self::get_json(agent, cfg, "/api/v4.0/interfaces/lan-config")?;
+        let dns = Self::get_json(agent, cfg, "/api/v4.0/network/dns/config")?;
+        let dhcp = Self::fetch_paginated(
+            agent,
+            cfg,
+            "/api/v4.0/network/dhcp/services",
+            "data",
+            "total",
+        )?;
+        let lans = lan["data"].as_array().ok_or("无法读取 LAN 地址")?;
+        let dns = dns["data"].as_array().ok_or("无法读取 DNS 地址")?;
+        if !lans.iter().any(|r| {
+            r["name"] == cfg.lan_interface.trim()
+                && r["ip_mask"]
+                    .as_str()
+                    .and_then(|s| s.split('/').next())
+                    .is_some_and(is_valid_ipv4)
+        }) {
+            return Err("无法确认所选 LAN 接口的网关地址".into());
+        }
+        let mut protected = BTreeSet::from([cfg.honk_ip.trim()]);
+        for row in lans {
+            let ip = row["ip_mask"]
+                .as_str()
+                .unwrap_or_default()
+                .split('/')
+                .next()
+                .unwrap_or_default();
+            if is_valid_ipv4(ip) {
+                protected.insert(ip);
+            }
+        }
+        for row in dhcp.iter().chain(dns) {
+            for key in ["gateway", "dns1", "dns2"] {
+                if let Some(ip) = row[key].as_str() {
+                    protected.insert(ip.trim());
+                }
+            }
+        }
+        for ip in cfg
+            .protected_ips
+            .split([',', ' ', ';', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !is_valid_ipv4(ip) {
+                return Err(format!("受保护 IP 格式无效：{ip}"));
+            }
+            protected.insert(ip);
+        }
+        if cfg.excluded_cidr_list().is_empty() {
+            return Err("排除的目的网段不能为空".into());
+        }
+        validate_members(ips, &protected)
+    }
+
+    fn managed_rule(agent: &Agent, cfg: &AppConfig) -> Result<Option<FiveTupleRuleRaw>, String> {
+        let mut rules = Self::fetch_five_tuple_rules(agent, cfg)?
+            .into_iter()
+            .filter(|r| r.tagname == cfg.rule_name.trim());
+        let rule = rules.next();
+        if rules.next().is_some()
+            || rule.as_ref().is_some_and(|r| {
+                !matches!(
+                    r.raw_json["comment"].as_str(),
+                    Some("iKuaiGroupSwitch" | "Managed by iKuaiGroupSwitch")
+                )
+            })
+        {
+            return Err("同名规则重复或不属于本程序，已停止操作".into());
+        }
+        Ok(rule)
+    }
+
+    fn pause(agent: &Agent, cfg: &AppConfig) -> Result<(), String> {
+        if let Some(rule) = Self::managed_rule(agent, cfg)? {
+            let path = format!("/api/v4.0/routing/five-tuple-rules/{}", rule.id);
+            Self::send_json(agent, cfg, "DELETE", &path, &Value::Null)?;
+            if Self::managed_rule(agent, cfg)?.is_some() {
+                return Err("分流规则仍存在，请在爱快中检查".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_rule(agent: &Agent, cfg: &AppConfig, ips: &[String]) -> Result<(), String> {
+        let existing = Self::managed_rule(agent, cfg)?;
+        let (method, path, payload) = match existing {
+            Some(ref rule) => (
+                "PUT",
+                format!("/api/v4.0/routing/five-tuple-rules/{}", rule.id),
+                build_five_tuple_update_payload(rule, cfg, ips)?,
+            ),
+            None => (
+                "POST",
+                "/api/v4.0/routing/five-tuple-rules".to_owned(),
+                build_five_tuple_create_payload(cfg, ips)?,
+            ),
+        };
+        let result = Self::send_json(agent, cfg, method, &path, &payload)
+            .and_then(|_| Self::managed_rule(agent, cfg))
+            .and_then(|rule| match rule {
+                Some(r)
+                    if r.enabled
+                        && r.rule_type == 1
+                        && r.interface == cfg.lan_interface.trim()
+                        && r.nexthop == cfg.honk_ip.trim()
+                        && r.dst_addr_inv == 1
+                        && same_ips(&r.dst_custom, &cfg.excluded_cidr_list())
+                        && sources_match(&r, ips) =>
+                {
+                    Ok(())
+                }
+                _ => Err("爱快回读的分流范围或下一跳与预期不一致".to_owned()),
+            });
+        if let Err(err) = result {
+            return match Self::pause(agent, cfg) {
+                Ok(()) => Err(format!("{err}，已暂停分流，请刷新检查分组")),
+                Err(cleanup) => Err(format!("{err}，无法确认暂停，请立即检查爱快：{cleanup}")),
+            };
+        }
+        Ok(())
+    }
+
     pub fn set_rule_enabled(
         &self,
         cfg: &AppConfig,
         enabled: bool,
     ) -> Result<ClusterSnapshot, String> {
-        cfg.validate_for_forwarding()?;
-        let agent = Self::build_agent(cfg.insecure_tls);
-        let objects = Self::fetch_ip_objects(&agent, cfg)?;
-        let rules = Self::fetch_five_tuple_rules(&agent, cfg)?;
-        let existing_obj = objects
-            .iter()
-            .find(|o| o.group_name == cfg.group_name.trim());
-        let existing_rule = rules.iter().find(|r| r.tagname == cfg.rule_name.trim());
-
-        if enabled && existing_obj.is_none_or(|o| o.ips.is_empty()) {
-            return Err("代理组当前为空，请先将至少一台设备加入代理组后再启用规则".to_string());
+        cfg.validate_for_connect()?;
+        if cfg.rule_name.trim().is_empty() {
+            return Err("分流规则名不能为空".into());
         }
-        Self::ensure_rule(&agent, cfg, existing_rule, enabled)?;
+        let agent = Self::build_agent(cfg.insecure_tls);
+        if enabled {
+            cfg.validate_for_forwarding()?;
+            let ips = Self::members(&agent, cfg)?;
+            Self::validate_sources(&agent, cfg, &ips)?;
+            Self::apply_rule(&agent, cfg, &ips)?;
+        } else {
+            Self::pause(&agent, cfg)?;
+        }
         Self::fetch_snapshot_with_agent(&agent, cfg)
     }
 
     pub fn sync_rule(&self, cfg: &AppConfig) -> Result<ClusterSnapshot, String> {
         cfg.validate_for_forwarding()?;
         let agent = Self::build_agent(cfg.insecure_tls);
-        let objects = Self::fetch_ip_objects(&agent, cfg)?;
-        let rules = Self::fetch_five_tuple_rules(&agent, cfg)?;
-        let group_name = cfg.group_name.trim();
-        let existing_obj = objects.iter().find(|o| o.group_name == group_name);
-        let existing_rule = rules.iter().find(|r| r.tagname == cfg.rule_name.trim());
-        let has_members = existing_obj.is_some_and(|o| !o.ips.is_empty());
-
-        Self::ensure_rule(&agent, cfg, existing_rule, has_members)?;
-        Self::fetch_snapshot_with_agent(&agent, cfg)
-    }
-
-    fn ensure_rule(
-        agent: &Agent,
-        cfg: &AppConfig,
-        existing: Option<&FiveTupleRuleRaw>,
-        enabled: bool,
-    ) -> Result<(), String> {
-        match existing {
-            Some(rule) => {
-                let payload = build_five_tuple_update_payload(rule, cfg, enabled);
-                Self::send_json(
-                    agent,
-                    cfg,
-                    "PUT",
-                    &format!("/api/v4.0/routing/five-tuple-rules/{}", rule.id),
-                    &payload,
-                )?;
-            }
-            None => {
-                let payload = build_five_tuple_create_payload(cfg, enabled);
-                Self::send_json(
-                    agent,
-                    cfg,
-                    "POST",
-                    "/api/v4.0/routing/five-tuple-rules",
-                    &payload,
-                )?;
-            }
+        let ips = Self::members(&agent, cfg)?;
+        if ips.is_empty() {
+            Self::pause(&agent, cfg)?;
+        } else {
+            Self::validate_sources(&agent, cfg, &ips)?;
+            Self::apply_rule(&agent, cfg, &ips)?;
         }
-        Ok(())
+        Self::fetch_snapshot_with_agent(&agent, cfg)
     }
 }
 
@@ -447,10 +529,49 @@ pub fn build_ip_object_payload(group_name: &str, ips: &[String]) -> Value {
     })
 }
 
-pub fn build_five_tuple_create_payload(cfg: &AppConfig, enabled: bool) -> Value {
-    json!({
+fn same_ips(a: &[String], b: &[String]) -> bool {
+    a.iter().collect::<BTreeSet<_>>() == b.iter().collect::<BTreeSet<_>>()
+}
+
+fn sources_match(rule: &FiveTupleRuleRaw, ips: &[String]) -> bool {
+    let raw = &rule.raw_json;
+    !ips.is_empty()
+        && raw["src_addr_inv"] == 0
+        && raw["src_addr"]["custom"]
+            .as_array()
+            .is_some_and(|v| v.len() == rule.src_custom.len())
+        && same_ips(&rule.src_custom, ips)
+        && (raw["src_addr"]["object"] == json!([]) || raw["src_addr"]["object"] == json!({}))
+}
+
+fn validate_members(ips: &[String], protected: &BTreeSet<&str>) -> Result<(), String> {
+    if ips.is_empty() {
+        return Err("代理组为空，禁止创建空源地址规则".into());
+    }
+    for ip in ips {
+        let Ok(addr) = ip.parse::<Ipv4Addr>() else {
+            return Err(format!("分流仅支持单个 IPv4 地址：{ip}"));
+        };
+        if addr.is_unspecified()
+            || addr.is_broadcast()
+            || addr.is_loopback()
+            || addr.is_multicast()
+            || protected.contains(ip.as_str())
+        {
+            return Err(format!("{ip} 是受保护的网络地址，禁止加入分流"));
+        }
+    }
+    Ok(())
+}
+
+pub fn build_five_tuple_create_payload(cfg: &AppConfig, ips: &[String]) -> Result<Value, String> {
+    validate_members(ips, &BTreeSet::from([cfg.honk_ip.trim()]))?;
+    if cfg.excluded_cidr_list().is_empty() {
+        return Err("排除的目的网段不能为空".into());
+    }
+    Ok(json!({
         "tagname": cfg.rule_name.trim(),
-        "comment": "Managed by iKuaiGroupSwitch",
+        "comment": "iKuaiGroupSwitch",
         "type": 1,
         "interface": cfg.lan_interface.trim(),
         "nexthop": cfg.honk_ip.trim(),
@@ -458,10 +579,10 @@ pub fn build_five_tuple_create_payload(cfg: &AppConfig, enabled: bool) -> Value 
         "mode": 0,
         "iface_band": 0,
         "prio": cfg.rule_priority,
-        "enabled": if enabled { "yes" } else { "no" },
+        "enabled": "yes",
         "src_addr": {
-            "custom": [],
-            "object": [cfg.group_name.trim()],
+            "custom": ips,
+            "object": [],
         },
         "src_addr_inv": 0,
         "dst_addr": {
@@ -481,42 +602,33 @@ pub fn build_five_tuple_create_payload(cfg: &AppConfig, enabled: bool) -> Value 
             }],
             "object": []
         }
-    })
+    }))
 }
 
 pub fn build_five_tuple_update_payload(
     existing: &FiveTupleRuleRaw,
     cfg: &AppConfig,
-    enabled: bool,
-) -> Value {
-    let mut obj = if existing.raw_json.is_object() {
-        existing.raw_json.clone()
-    } else {
-        build_five_tuple_create_payload(cfg, enabled)
-    };
-    if let Some(map) = obj.as_object_mut() {
-        map.remove("id");
-        map.insert("tagname".to_string(), json!(cfg.rule_name.trim()));
-        map.insert("type".to_string(), json!(1));
-        map.insert("interface".to_string(), json!(cfg.lan_interface.trim()));
-        map.insert("nexthop".to_string(), json!(cfg.honk_ip.trim()));
-        map.insert("prio".to_string(), json!(cfg.rule_priority));
-        map.insert(
-            "enabled".to_string(),
-            json!(if enabled { "yes" } else { "no" }),
-        );
-        map.insert(
-            "src_addr".to_string(),
-            json!({ "custom": [], "object": [cfg.group_name.trim()] }),
-        );
-        map.insert("src_addr_inv".to_string(), json!(0));
-        map.insert(
-            "dst_addr".to_string(),
-            json!({ "custom": cfg.excluded_cidr_list(), "object": [] }),
-        );
-        map.insert("dst_addr_inv".to_string(), json!(1));
+    ips: &[String],
+) -> Result<Value, String> {
+    let mut obj = existing.raw_json.as_object().cloned().unwrap_or_default();
+    obj.remove("id");
+    let payload = build_five_tuple_create_payload(cfg, ips)?;
+    for key in [
+        "tagname",
+        "type",
+        "interface",
+        "nexthop",
+        "prio",
+        "enabled",
+        "src_addr",
+        "src_addr_inv",
+        "dst_addr",
+        "dst_addr_inv",
+    ] {
+        obj.insert(key.to_owned(), payload[key].clone());
     }
-    obj
+    obj.insert("dst_type".into(), json!(0));
+    Ok(Value::Object(obj))
 }
 
 pub fn parse_online_clients(items: &[Value]) -> Vec<OnlineClientRaw> {
@@ -612,9 +724,9 @@ pub fn parse_five_tuple_rules(items: &[Value]) -> Vec<FiveTupleRuleRaw> {
         .iter()
         .filter_map(|v| {
             let id = v.get("id").and_then(as_u64)?;
-            let src_objects = extract_string_array(v.pointer("/src_addr/object"));
+            let src_objects = extract_object_names(v.pointer("/src_addr/object"));
             let src_custom = extract_string_array(v.pointer("/src_addr/custom"));
-            let dst_objects = extract_string_array(v.pointer("/dst_addr/object"));
+            let dst_objects = extract_object_names(v.pointer("/dst_addr/object"));
             let dst_custom = extract_string_array(v.pointer("/dst_addr/custom"));
             Some(FiveTupleRuleRaw {
                 id,
@@ -634,6 +746,26 @@ pub fn parse_five_tuple_rules(items: &[Value]) -> Vec<FiveTupleRuleRaw> {
             })
         })
         .collect()
+}
+
+fn extract_object_names(val: Option<&Value>) -> Vec<String> {
+    match val {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|v| v.as_str().or_else(|| v["gp_name"].as_str()))
+            .map(str::to_string)
+            .collect(),
+        Some(Value::Object(map)) => {
+            if let Some(ipgroup) = map.get("ipgroup") {
+                extract_string_array(Some(ipgroup))
+            } else {
+                map.values()
+                    .flat_map(|v| extract_string_array(Some(v)))
+                    .collect()
+            }
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn extract_string_array(val: Option<&Value>) -> Vec<String> {

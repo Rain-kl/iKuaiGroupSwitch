@@ -113,14 +113,38 @@ fn payload_builders_use_config_values() {
     assert_eq!(obj_body["group_name"], "my_proxy_grp");
     assert_eq!(obj_body["group_value"][0]["ip"], "10.0.0.50");
 
-    let rule_body = build_five_tuple_create_payload(&cfg, true);
+    for ip in ["10.0.0.3", "10.0.0.0/8", "0.0.0.0", "10.0.0.5-10.0.0.9", ""] {
+        assert!(build_five_tuple_create_payload(&cfg, &[ip.to_string()]).is_err());
+    }
+    assert!(build_five_tuple_create_payload(&cfg, &[]).is_err());
+    let ips = ["10.0.0.50".to_owned(), "10.0.0.51".to_owned()];
+    let rule_body = build_five_tuple_create_payload(&cfg, &ips).unwrap();
     assert_eq!(rule_body["tagname"], "my_honk_rule");
     assert_eq!(rule_body["nexthop"], "10.0.0.3");
     assert_eq!(rule_body["interface"], "lan2");
     assert_eq!(rule_body["prio"], 25);
     assert_eq!(rule_body["type"], 1);
     assert_eq!(rule_body["dst_addr_inv"], 1);
-    assert_eq!(rule_body["src_addr"]["object"], json!(["my_proxy_grp"]));
+    assert_eq!(
+        rule_body["src_addr"],
+        json!({ "custom": ips, "object": [] })
+    );
+    let comment = rule_body["comment"].as_str().unwrap();
+    assert!(!comment.is_empty() && comment.chars().all(|c| c.is_ascii_alphanumeric()));
+
+    // Previous releases wrote both of these unsafe reference formats.
+    let parsed_v4 = parse_five_tuple_rules(&[json!({
+        "id": 9,
+        "tagname": "my_honk_rule",
+        "type": 1,
+        "interface": "lan2",
+        "nexthop": "10.0.0.2",
+        "enabled": "yes",
+        "prio": 10,
+        "src_addr": {"custom": {}, "object": {"ipgroup": ["my_proxy_grp"]}},
+        "dst_addr": {"custom": ["10.0.0.0/8"], "object": {}}
+    })]);
+    assert_eq!(parsed_v4[0].src_objects, vec!["my_proxy_grp"]);
 
     let parsed = parse_five_tuple_rules(&[json!({
         "id": 9,
@@ -133,11 +157,15 @@ fn payload_builders_use_config_values() {
         "src_addr": {"custom": [], "object": ["old_grp"]},
         "dst_addr": {"custom": [], "object": []}
     })]);
-    let updated = build_five_tuple_update_payload(&parsed[0], &cfg, false);
+    assert_eq!(parsed[0].src_objects, vec!["old_grp"]);
+    let updated = build_five_tuple_update_payload(&parsed[0], &cfg, &ips[..1]).unwrap();
     assert!(updated.get("id").is_none());
-    assert_eq!(updated["enabled"], "no");
+    assert_eq!(updated["enabled"], "yes");
     assert_eq!(updated["nexthop"], "10.0.0.3");
-    assert_eq!(updated["src_addr"]["object"], json!(["my_proxy_grp"]));
+    assert_eq!(
+        updated["src_addr"],
+        json!({ "custom": ["10.0.0.50"], "object": [] })
+    );
 }
 
 #[test]

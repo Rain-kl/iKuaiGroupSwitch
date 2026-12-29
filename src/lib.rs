@@ -1,5 +1,6 @@
 pub mod app;
 pub mod config;
+pub mod design;
 pub mod ikuai;
 pub mod model;
 pub mod service;
