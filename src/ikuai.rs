@@ -287,19 +287,33 @@ impl IkuaiClient {
 
         // Remove the live rule before clearing the last member, even on firmware
         // that reports a stale rule as disabled.
-        if existing_rule.is_some() && (!resume || next_ips.is_empty()) {
+        let paused = existing_rule.is_some() && (!resume || next_ips.is_empty());
+        if paused {
             Self::pause(&agent, cfg)?;
         }
+        // Re-read ref_count after deleting our managed rule so a legacy object-referenced
+        // rule does not block deleting an empty IP group (iKuai rejects empty group_value).
+        let current_obj = if paused && next_ips.is_empty() && existing_obj.is_some() {
+            Self::fetch_ip_objects(&agent, cfg)?
+                .into_iter()
+                .find(|o| o.group_name == group_name)
+        } else {
+            existing_obj.cloned()
+        };
         let obj_payload = build_ip_object_payload(group_name, &next_ips);
-        match existing_obj {
-            Some(obj) if obj.ips != next_ips => {
-                let path = format!("/api/v4.0/ip-objects/{}", obj.id);
-                Self::send_json(&agent, cfg, "PUT", &path, &obj_payload)?;
-            }
-            None if enable => {
+        match plan_ip_object_mutation(current_obj.as_ref(), &next_ips, enable)? {
+            IpObjectMutation::Create => {
                 Self::send_json(&agent, cfg, "POST", "/api/v4.0/ip-objects", &obj_payload)?;
             }
-            _ => {}
+            IpObjectMutation::Update(id) => {
+                let path = format!("/api/v4.0/ip-objects/{id}");
+                Self::send_json(&agent, cfg, "PUT", &path, &obj_payload)?;
+            }
+            IpObjectMutation::Delete(id) => {
+                let path = format!("/api/v4.0/ip-objects/{id}");
+                Self::send_json(&agent, cfg, "DELETE", &path, &Value::Null)?;
+            }
+            IpObjectMutation::Noop => {}
         }
         let actual = Self::members(&agent, cfg)?;
         if !same_ips(&actual, &next_ips) {
@@ -516,6 +530,36 @@ pub fn build_static_dhcp_payload(interface: &str, mac: &str, ip: &str, tagname: 
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpObjectMutation {
+    Noop,
+    Create,
+    Update(u64),
+    Delete(u64),
+}
+
+pub fn plan_ip_object_mutation(
+    existing: Option<&IpObjectRaw>,
+    next_ips: &[String],
+    enable: bool,
+) -> Result<IpObjectMutation, String> {
+    match existing {
+        Some(obj) if obj.ips == next_ips => Ok(IpObjectMutation::Noop),
+        Some(obj) if next_ips.is_empty() => {
+            if obj.ref_count > 0 {
+                return Err(format!(
+                    "IP 分组「{}」仍被爱快中其他 {} 条规则引用，无法自动清空或删除",
+                    obj.group_name, obj.ref_count
+                ));
+            }
+            Ok(IpObjectMutation::Delete(obj.id))
+        }
+        Some(obj) => Ok(IpObjectMutation::Update(obj.id)),
+        None if enable && !next_ips.is_empty() => Ok(IpObjectMutation::Create),
+        None => Ok(IpObjectMutation::Noop),
+    }
+}
+
 pub fn build_ip_object_payload(group_name: &str, ips: &[String]) -> Value {
     let values: Vec<Value> = ips
         .iter()
@@ -714,6 +758,7 @@ pub fn parse_ip_objects(items: &[Value]) -> Vec<IpObjectRaw> {
                 id,
                 group_name: as_string(v.get("group_name")),
                 ips,
+                ref_count: v.get("ref_count").and_then(as_u64).unwrap_or(0),
             })
         })
         .collect()

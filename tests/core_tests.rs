@@ -1,7 +1,8 @@
 use ikuai_group_switch::ikuai::{
-    build_five_tuple_create_payload, build_five_tuple_update_payload, build_ip_object_payload,
-    build_static_dhcp_payload, parse_dhcp_leases, parse_dhcp_statics, parse_envelope,
-    parse_five_tuple_rules, parse_ip_objects, parse_online_clients,
+    IpObjectMutation, build_five_tuple_create_payload, build_five_tuple_update_payload,
+    build_ip_object_payload, build_static_dhcp_payload, parse_dhcp_leases, parse_dhcp_statics,
+    parse_envelope, parse_five_tuple_rules, parse_ip_objects, parse_online_clients,
+    plan_ip_object_mutation,
 };
 use ikuai_group_switch::model::{AppConfig, is_randomized_mac, merge_devices, normalize_mac};
 use serde_json::json;
@@ -173,8 +174,52 @@ fn parse_ip_objects_supports_string_and_object_items() {
     let objs = parse_ip_objects(&[json!({
         "id": 3,
         "group_name": "proxy_devices",
-        "group_value": [{"ip": "10.0.0.10", "comment": ""}, "10.0.0.11"]
+        "group_value": [{"ip": "10.0.0.10", "comment": ""}, "10.0.0.11"],
+        "ref_count": 2
     })]);
     assert_eq!(objs.len(), 1);
     assert_eq!(objs[0].ips, vec!["10.0.0.10", "10.0.0.11"]);
+    assert_eq!(objs[0].ref_count, 2);
+}
+
+#[test]
+fn plan_ip_object_mutation_deletes_empty_unreferenced_group() {
+    let unref = parse_ip_objects(&[json!({
+        "id": 4,
+        "group_name": "proxy_devices",
+        "group_value": [{"ip": "10.0.0.104"}],
+        "ref_count": 0
+    })]);
+    assert_eq!(
+        plan_ip_object_mutation(Some(&unref[0]), &[], false).unwrap(),
+        IpObjectMutation::Delete(4)
+    );
+    assert_eq!(
+        plan_ip_object_mutation(Some(&unref[0]), &["10.0.0.105".to_string()], true).unwrap(),
+        IpObjectMutation::Update(4)
+    );
+    assert_eq!(
+        plan_ip_object_mutation(Some(&unref[0]), &["10.0.0.104".to_string()], true).unwrap(),
+        IpObjectMutation::Noop
+    );
+    assert_eq!(
+        plan_ip_object_mutation(None, &["10.0.0.104".to_string()], true).unwrap(),
+        IpObjectMutation::Create
+    );
+    assert_eq!(
+        plan_ip_object_mutation(None, &[], false).unwrap(),
+        IpObjectMutation::Noop
+    );
+
+    let referenced = parse_ip_objects(&[json!({
+        "id": 4,
+        "group_name": "proxy_devices",
+        "group_value": [{"ip": "10.0.0.104"}],
+        "ref_count": 1
+    })]);
+    assert!(
+        plan_ip_object_mutation(Some(&referenced[0]), &[], false)
+            .unwrap_err()
+            .contains("引用")
+    );
 }

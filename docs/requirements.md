@@ -26,7 +26,7 @@
 2. **极简分组管理（核心职责）**：每台设备只有一个核心开关——**加入代理组 / 移出代理组**。
 3. **自动联动爱快分流**：
    - 将设备加入代理组时：自动确保该 MAC 存在 DHCP 静态绑定（**保持原有网关/DNS 不变**，仅固定当前 IP）→ 将 IP 写入爱快 IP 对象（默认 `proxy_devices`）→ 确保指向 Honk IP（本次实测 `192.168.61.2`，可选 VIP `192.168.61.3`）的 LAN 下一跳五元组分流规则（默认 `proxy_to_honk`）已创建并启用。
-   - 将设备移出代理组时：从 `proxy_devices` 移除该 IP（同步更新规则中的源 IP 列表。若分组为空，先删除 `proxy_to_honk` 规则，避免爱快下发空源规则；已建静态绑定保留，避免 IP 抖动）。
+   - 将设备移出代理组时：从 `proxy_devices` 移除该 IP（同步更新规则中的源 IP 列表。若分组为空，先删除 `proxy_to_honk` 规则，再在 `ref_count == 0` 时删除空 IP 对象，避免爱快下发空源规则或拒绝空 `group_value`；已建静态绑定保留，避免 IP 抖动）。
    - 全程**秒级生效，无需设备重连 Wi-Fi**。
 4. **一键总开关 / 应急全直连**：支持一键暂停/恢复 `proxy_to_honk` 转发规则，当旁路由维护或故障时可立即让代理组全部回到直连。
 5. **跨平台双端一致体验**：同一套 Rust + CPUI 代码同时编译 macOS 原生应用与 Android APK，自适应桌面宽屏与手机窄屏触控操作。
@@ -59,6 +59,7 @@
 | IP 对象列表 | `GET /api/v4.0/ip-objects?limit=200&page=1` | `results.ip_data[]`: `id`, `group_name`, `group_value: [{"ip":"...", "comment":""}]`, `ref_count` |
 | 新增 IP 对象 | `POST /api/v4.0/ip-objects` | `{ "group_name":"proxy_devices", "group_value":[{"ip":"192.168.61.101"}] }` |
 | 更新 IP 对象 | `PUT /api/v4.0/ip-objects/{id}` | `{ "group_name":"proxy_devices", "group_value":[{"ip":"..."}] }` |
+| 删除空 IP 对象 | `DELETE /api/v4.0/ip-objects/{id}` | 移出最后一台设备且 `ref_count == 0` 时删除（爱快拒绝空 `group_value`） |
 | 五元组分流规则列表 | `GET /api/v4.0/routing/five-tuple-rules?limit=200&page=1` | `results.data[]`: `id`, `tagname`, `type`, `interface`, `nexthop`, `src_addr`, `dst_addr`, `dst_addr_inv`, `enabled`, `prio`, `protocol` |
 | 新增五元组分流规则 | `POST /api/v4.0/routing/five-tuple-rules` | 见下方默认模板 |
 | 更新分流规则 | `PUT /api/v4.0/routing/five-tuple-rules/{id}` | 以远端读回字段为基础更新 `nexthop` / `src_addr` / `dst_addr` / `enabled` |

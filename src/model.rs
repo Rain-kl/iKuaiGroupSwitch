@@ -141,6 +141,7 @@ pub struct IpObjectRaw {
     pub id: u64,
     pub group_name: String,
     pub ips: Vec<String>,
+    pub ref_count: u64,
 }
 
 #[derive(Debug, Clone, Default)]
