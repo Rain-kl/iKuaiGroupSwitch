@@ -13,10 +13,16 @@ pub fn build_app(config_path: PathBuf) -> GroupSwitchApp {
     GroupSwitchApp::new(config_path)
 }
 
+const RUNTIME_ICON_PNG: &[u8] = include_bytes!("../assets/icon-runtime-256.png");
+
 pub fn app_options() -> Options {
-    Options::new("iKuai 分组开关")
+    let options = Options::new("iKuai 分组开关")
         .size(1020.0, 720.0)
-        .min_size(360.0, 560.0)
+        .min_size(360.0, 560.0);
+    match cpui::Bitmap::from_png(RUNTIME_ICON_PNG) {
+        Ok(icon) => options.icon(icon),
+        Err(_) => options,
+    }
 }
 
 #[cfg(target_os = "android")]

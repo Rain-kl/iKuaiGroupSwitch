@@ -8,7 +8,10 @@ use crate::model::{
     normalize_mac,
 };
 use crate::service::{WorkerCmd, WorkerEvent, WorkerHandle};
-use cpui::{App, IconName, Ui};
+use cpui::{App, Bitmap, IconName, Ui};
+
+const LOGO_DARK_PNG: &[u8] = include_bytes!("../assets/logo-mark-dark-128.png");
+const LOGO_LIGHT_PNG: &[u8] = include_bytes!("../assets/logo-mark-light-128.png");
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -109,6 +112,8 @@ pub struct GroupSwitchApp {
     expanded_mac: Option<String>,
     alias_draft: String,
     dark_mode: bool,
+    logo_dark: Option<Bitmap>,
+    logo_light: Option<Bitmap>,
     bootstrapped: bool,
     last_refresh_at: Option<Instant>,
 }
@@ -138,6 +143,8 @@ impl GroupSwitchApp {
             expanded_mac: None,
             alias_draft: String::new(),
             dark_mode: false,
+            logo_dark: Bitmap::from_png(LOGO_DARK_PNG).ok(),
+            logo_light: Bitmap::from_png(LOGO_LIGHT_PNG).ok(),
             bootstrapped: false,
             last_refresh_at: None,
         }
@@ -409,6 +416,16 @@ impl GroupSwitchApp {
             .gap(10.0)
             .children(|ui| {
                 ui.row().items_center().gap(10.0).children(|ui| {
+                    let show_logo = !compact || self.tab == Tab::Devices;
+                    if show_logo
+                        && let Some(logo) = if p.is_dark {
+                            self.logo_light.as_ref()
+                        } else {
+                            self.logo_dark.as_ref()
+                        }
+                    {
+                        ui.image(logo).size(22.0, 22.0);
+                    }
                     ui.text(title)
                         .text_size(21.0)
                         .font_semibold()
