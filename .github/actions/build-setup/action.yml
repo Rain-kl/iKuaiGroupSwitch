@@ -1,0 +1,37 @@
+name: Build setup
+description: Resolve the commit-hash version, install the Rust toolchain, and restore Cargo cache.
+
+inputs:
+  target:
+    description: Rust target triple to install.
+    required: false
+    default: ""
+  components:
+    description: Optional comma-separated rustup components (e.g. rustfmt, clippy).
+    required: false
+    default: ""
+
+outputs:
+  version:
+    description: Short commit hash used as the build version.
+    value: ${{ steps.meta.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve build version
+      id: meta
+      shell: bash
+      run: |
+        version="$(./release/common/version.sh)"
+        echo "version=${version}" >> "${GITHUB_OUTPUT}"
+        echo "APP_VERSION=${version}" >> "${GITHUB_ENV}"
+
+    - name: Setup Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ inputs.target }}
+        components: ${{ inputs.components }}
+
+    - name: Cache Cargo
+      uses: Swatinem/rust-cache@v2

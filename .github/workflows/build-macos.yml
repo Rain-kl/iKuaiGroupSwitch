@@ -1,0 +1,40 @@
+name: Build · macOS
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      arch:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: macOS (${{ inputs.arch }})
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: setup
+        uses: ./.github/actions/build-setup
+        with:
+          target: ${{ inputs.target }}
+          components: rustfmt, clippy
+
+      - name: Check format, lint, and tests
+        run: ./release/common/check.sh
+
+      - name: Build and package macOS app
+        run: ./release/macos/package.sh "${{ inputs.target }}" "${{ github.run_number }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iKuaiGroupSwitch-${{ steps.setup.outputs.version }}-macos-${{ inputs.arch }}
+          path: dist/iKuaiGroupSwitch-${{ steps.setup.outputs.version }}-macos-${{ inputs.arch }}.zip
+          if-no-files-found: error
+          retention-days: 30

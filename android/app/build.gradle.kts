@@ -9,6 +9,8 @@ val workspace = rootDir.resolve("..")
 val rustPackage = "ikuai-group-switch"
 val abis = providers.gradleProperty("cpui.abis").get().split(',').map(String::trim)
 val minimumSdk = 26
+val appVersionName = providers.gradleProperty("appVersionName").orElse("0.1.0").get()
+val appVersionCode = providers.gradleProperty("appVersionCode").map(String::toInt).orElse(1).get()
 
 val cpuiJava = providers.exec {
     workingDir = workspace
@@ -35,8 +37,8 @@ android {
         applicationId = "com.ikuai.groupswitch"
         minSdk = minimumSdk
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         ndk {
             abiFilters += abis
         }
