@@ -2,9 +2,11 @@ use ikuai_group_switch::ikuai::{
     IpObjectMutation, build_five_tuple_create_payload, build_five_tuple_update_payload,
     build_ip_object_payload, build_static_dhcp_payload, parse_dhcp_leases, parse_dhcp_statics,
     parse_envelope, parse_five_tuple_rules, parse_ip_objects, parse_online_clients,
-    plan_ip_object_mutation, unique_static_tagname,
+    plan_ip_object_mutation, unique_static_tagname, validate_static_binding_delete,
 };
-use ikuai_group_switch::model::{AppConfig, is_randomized_mac, merge_devices, normalize_mac};
+use ikuai_group_switch::model::{
+    AppConfig, DeviceFilter, is_randomized_mac, merge_devices, normalize_mac,
+};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -256,5 +258,40 @@ fn unique_static_tagname_avoids_collisions() {
     assert_eq!(
         unique_static_tagname("OnePlus-13T", "aa:bb:cc:dd:ee:ff", &existing),
         "OnePlus-13T_ddeeff"
+    );
+}
+
+#[test]
+fn validate_static_binding_delete_enforces_safety_and_default_filter() {
+    assert_eq!(DeviceFilter::default(), DeviceFilter::Online);
+
+    let statics = parse_dhcp_statics(&[json!({
+        "id": 4,
+        "ip_addr": "10.0.0.104",
+        "mac": "f6:30:9c:27:00:eb",
+        "tagname": "OnePlus-13T",
+        "enabled": "yes",
+        "interface": "lan1"
+    })]);
+    let online = parse_online_clients(&[json!({
+        "ip_addr": "10.0.0.104",
+        "mac": "f6:30:9c:27:00:eb"
+    })]);
+
+    assert!(validate_static_binding_delete(&statics, &[], &[], 4, "F6-30-9C-27-00-EB").is_ok());
+    assert!(validate_static_binding_delete(&statics, &[], &[], 99, "f6:30:9c:27:00:eb").is_err());
+    assert!(validate_static_binding_delete(&statics, &[], &[], 4, "aa:bb:cc:dd:ee:ff").is_err());
+    assert!(
+        validate_static_binding_delete(
+            &statics,
+            &["10.0.0.104".to_string()],
+            &[],
+            4,
+            "f6:30:9c:27:00:eb"
+        )
+        .is_err()
+    );
+    assert!(
+        validate_static_binding_delete(&statics, &[], &online, 4, "f6:30:9c:27:00:eb").is_err()
     );
 }

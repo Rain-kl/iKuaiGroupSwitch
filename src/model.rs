@@ -265,8 +265,8 @@ pub struct ClusterSnapshot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DeviceFilter {
-    #[default]
     All,
+    #[default]
     Online,
     Proxy,
     Direct,

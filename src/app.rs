@@ -111,6 +111,7 @@ pub struct GroupSwitchApp {
     notice: Option<Notice>,
     expanded_mac: Option<String>,
     alias_draft: String,
+    confirm_delete_static_id: Option<u64>,
     dark_mode: bool,
     logo_dark: Option<Bitmap>,
     logo_light: Option<Bitmap>,
@@ -132,7 +133,7 @@ impl GroupSwitchApp {
             cfg,
             form,
             tab: initial_tab,
-            filter: DeviceFilter::All,
+            filter: DeviceFilter::Online,
             search: String::new(),
             snapshot: None,
             worker: None,
@@ -142,6 +143,7 @@ impl GroupSwitchApp {
             notice: None,
             expanded_mac: None,
             alias_draft: String::new(),
+            confirm_delete_static_id: None,
             dark_mode: false,
             logo_dark: Bitmap::from_png(LOGO_DARK_PNG).ok(),
             logo_light: Bitmap::from_png(LOGO_LIGHT_PNG).ok(),
@@ -262,6 +264,21 @@ impl GroupSwitchApp {
             worker.send(WorkerCmd::RemoveOrphanIp {
                 cfg: self.cfg.clone(),
                 ip: ip.to_string(),
+            });
+        }
+    }
+
+    fn trigger_delete_static_binding(&mut self, dev: &Device, id: u64) {
+        self.confirm_delete_static_id = None;
+        self.expanded_mac = None;
+        if let Some(worker) = &self.worker {
+            self.busy_ips.insert(dev.ip.clone());
+            self.pending_count += 1;
+            worker.send(WorkerCmd::DeleteStaticBinding {
+                cfg: self.cfg.clone(),
+                id,
+                mac: dev.mac.clone(),
+                ip: dev.ip.clone(),
             });
         }
     }
@@ -758,6 +775,22 @@ impl GroupSwitchApp {
             })
             .unwrap_or_default();
 
+        let offline_proxied: Vec<Device> = if self.filter == DeviceFilter::Online {
+            self.snapshot
+                .as_ref()
+                .map(|s| {
+                    s.devices
+                        .iter()
+                        .filter(|d| !d.online && d.in_proxy_group)
+                        .filter(|d| d.matches_query(&self.search))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
         if self.snapshot.is_none() {
             self.render_empty_card(
                 ui,
@@ -771,27 +804,54 @@ impl GroupSwitchApp {
             return;
         }
 
-        if filtered.is_empty() {
-            self.render_empty_card(ui, p, "没有符合条件的设备");
+        if filtered.is_empty() && offline_proxied.is_empty() {
+            let msg = if self.filter == DeviceFilter::Online && self.search.trim().is_empty() {
+                "当前没有在线设备，可切换到「全部」查看离线记录"
+            } else {
+                "没有符合条件的设备"
+            };
+            self.render_empty_card(ui, p, msg);
             return;
         }
 
-        ui.column()
-            .w_fill()
-            .py(6.0)
-            .rounded(CARD_RADIUS)
-            .bg(p.surface)
-            .border(1.0, p.card_rim)
-            .box_shadow(p.card_shadow())
-            .children(|ui| {
-                let len = filtered.len();
-                for (idx, dev) in filtered.into_iter().enumerate() {
-                    self.render_device_row(ui, p, &dev, compact);
-                    if idx + 1 < len {
-                        sheet_divider(ui, p, 20.0);
+        if !filtered.is_empty() {
+            ui.column()
+                .w_fill()
+                .py(6.0)
+                .rounded(CARD_RADIUS)
+                .bg(p.surface)
+                .border(1.0, p.card_rim)
+                .box_shadow(p.card_shadow())
+                .children(|ui| {
+                    let len = filtered.len();
+                    for (idx, dev) in filtered.into_iter().enumerate() {
+                        self.render_device_row(ui, p, &dev, compact);
+                        if idx + 1 < len {
+                            sheet_divider(ui, p, 20.0);
+                        }
                     }
-                }
-            });
+                });
+        }
+
+        if !offline_proxied.is_empty() {
+            section_heading(ui, p, "离线（仍在代理组）");
+            ui.column()
+                .w_fill()
+                .py(6.0)
+                .rounded(CARD_RADIUS)
+                .bg(p.surface)
+                .border(1.0, p.card_rim)
+                .box_shadow(p.card_shadow())
+                .children(|ui| {
+                    let len = offline_proxied.len();
+                    for (idx, dev) in offline_proxied.into_iter().enumerate() {
+                        self.render_device_row(ui, p, &dev, compact);
+                        if idx + 1 < len {
+                            sheet_divider(ui, p, 20.0);
+                        }
+                    }
+                });
+        }
     }
 
     fn render_device_row(&mut self, ui: &mut Ui<'_>, p: Palette, dev: &Device, compact: bool) {
@@ -842,6 +902,7 @@ impl GroupSwitchApp {
                                 .text_color(p.text_secondary);
                         });
                     if info_resp.clicked() {
+                        self.confirm_delete_static_id = None;
                         if is_expanded {
                             self.expanded_mac = None;
                         } else {
@@ -942,9 +1003,95 @@ impl GroupSwitchApp {
                                     ..PillOpts::default()
                                 },
                             ) {
+                                self.confirm_delete_static_id = None;
                                 self.expanded_mac = None;
                             }
                         });
+
+                        if dev.static_bound
+                            && !dev.online
+                            && !dev.in_proxy_group
+                            && let Some(static_id) = dev.static_id
+                        {
+                            let disabled = is_busy || self.pending_count > 0;
+                            let confirming = self.confirm_delete_static_id == Some(static_id);
+                            ui.row()
+                                .w_fill()
+                                .gap(8.0)
+                                .items_center()
+                                .justify_between()
+                                .flex_wrap()
+                                .children(|ui| {
+                                    ui.text(if confirming {
+                                        "将从爱快 DHCP 静态分配中永久删除该离线绑定"
+                                    } else {
+                                        "离线静态绑定 · 可清理废弃的旧记录"
+                                    })
+                                    .text_size(11.5)
+                                    .text_color(if confirming {
+                                        p.danger
+                                    } else {
+                                        p.text_tertiary
+                                    });
+
+                                    ui.row().gap(8.0).items_center().children(|ui| {
+                                        if confirming {
+                                            let (_, confirm_resp) = ui
+                                                .row()
+                                                .h(32.0)
+                                                .px(14.0)
+                                                .rounded(PILL_RADIUS)
+                                                .bg(p.danger_soft)
+                                                .border(1.0, p.danger.alpha(0.35))
+                                                .items_center()
+                                                .justify_center()
+                                                .children_with_response(|ui| {
+                                                    ui.text("确认删除")
+                                                        .text_size(12.5)
+                                                        .font_medium()
+                                                        .text_color(p.danger);
+                                                });
+                                            if !disabled && confirm_resp.clicked() {
+                                                self.trigger_delete_static_binding(dev, static_id);
+                                            }
+                                            if tactile_pill_btn(
+                                                ui,
+                                                p,
+                                                "算了",
+                                                PillOpts {
+                                                    height: 32.0,
+                                                    ..PillOpts::default()
+                                                },
+                                            ) {
+                                                self.confirm_delete_static_id = None;
+                                            }
+                                        } else {
+                                            let (_, del_resp) = ui
+                                                .row()
+                                                .h(32.0)
+                                                .px(14.0)
+                                                .rounded(PILL_RADIUS)
+                                                .bg(p.danger_soft)
+                                                .border(1.0, p.danger.alpha(0.25))
+                                                .items_center()
+                                                .justify_center()
+                                                .children_with_response(|ui| {
+                                                    ui.text("删除静态绑定")
+                                                        .text_size(12.5)
+                                                        .font_medium()
+                                                        .text_color(if disabled {
+                                                            p.text_tertiary
+                                                        } else {
+                                                            p.danger
+                                                        });
+                                                });
+                                            if !disabled && del_resp.clicked() {
+                                                self.confirm_delete_static_id = Some(static_id);
+                                            }
+                                        }
+                                    });
+                                });
+                        }
                     });
             }
         });

@@ -18,6 +18,12 @@ pub enum WorkerCmd {
         cfg: AppConfig,
         ip: String,
     },
+    DeleteStaticBinding {
+        cfg: AppConfig,
+        id: u64,
+        mac: String,
+        ip: String,
+    },
     SetRuleEnabled {
         cfg: AppConfig,
         enabled: bool,
@@ -75,6 +81,12 @@ impl WorkerHandle {
                         label: format!("已移除孤立 IP {ip}"),
                         result: client.remove_orphan_ip(&cfg, &ip),
                     },
+                    WorkerCmd::DeleteStaticBinding { cfg, id, mac, ip } => {
+                        WorkerEvent::MutationDone {
+                            label: format!("已删除 {ip} 的静态绑定"),
+                            result: client.delete_static_binding(&cfg, id, &mac),
+                        }
+                    }
                     WorkerCmd::SetRuleEnabled { cfg, enabled } => WorkerEvent::MutationDone {
                         label: if enabled {
                             "已启用代理分流规则".to_string()

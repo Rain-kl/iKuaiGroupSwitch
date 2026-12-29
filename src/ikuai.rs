@@ -331,6 +331,23 @@ impl IkuaiClient {
         self.set_device_proxy(cfg, "", ip, "", false)
     }
 
+    pub fn delete_static_binding(
+        &self,
+        cfg: &AppConfig,
+        id: u64,
+        mac: &str,
+    ) -> Result<ClusterSnapshot, String> {
+        cfg.validate_for_connect()?;
+        let agent = Self::build_agent(cfg.insecure_tls);
+        let statics = Self::fetch_dhcp_statics(&agent, cfg)?;
+        let proxy_ips = Self::members(&agent, cfg)?;
+        let online = Self::fetch_online_clients(&agent, cfg)?;
+        let target = validate_static_binding_delete(&statics, &proxy_ips, &online, id, mac)?;
+        let path = format!("/api/v4.0/network/dhcp/static/{}", target.id);
+        Self::send_json(&agent, cfg, "DELETE", &path, &Value::Null)?;
+        Self::fetch_snapshot_with_agent(&agent, cfg)
+    }
+
     fn members(agent: &Agent, cfg: &AppConfig) -> Result<Vec<String>, String> {
         Ok(Self::fetch_ip_objects(agent, cfg)?
             .into_iter()
@@ -564,6 +581,37 @@ pub fn unique_static_tagname(desired: &str, mac: &str, existing: &[DhcpStaticRaw
         }
     }
     candidate
+}
+
+pub fn validate_static_binding_delete(
+    statics: &[DhcpStaticRaw],
+    proxy_ips: &[String],
+    online: &[OnlineClientRaw],
+    id: u64,
+    mac: &str,
+) -> Result<DhcpStaticRaw, String> {
+    let target = statics
+        .iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| "静态绑定已不存在，请刷新列表".to_string())?;
+    let expected_mac = normalize_mac(mac);
+    let actual_mac = normalize_mac(&target.mac);
+    if !expected_mac.is_empty() && actual_mac != expected_mac {
+        return Err("静态绑定 MAC 已变化，请刷新后重试".to_string());
+    }
+    if proxy_ips.iter().any(|ip| ip.trim() == target.ip.trim()) {
+        return Err(format!(
+            "{} 仍在代理组中，请先移出代理组再删除静态绑定",
+            target.ip
+        ));
+    }
+    if online.iter().any(|c| normalize_mac(&c.mac) == actual_mac) {
+        return Err(format!(
+            "{} 当前在线，仅允许删除离线设备的静态绑定",
+            target.ip
+        ));
+    }
+    Ok(target.clone())
 }
 
 pub fn build_static_dhcp_payload(interface: &str, mac: &str, ip: &str, tagname: &str) -> Value {
