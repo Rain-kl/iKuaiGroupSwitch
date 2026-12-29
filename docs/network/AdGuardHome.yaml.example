@@ -1,0 +1,20 @@
+# Merge these keys into the existing dns section. Keep local users and filters.
+dns:
+  bind_hosts:
+    - 0.0.0.0
+  port: 53
+  upstream_dns:
+    - 127.0.0.1:6053
+  upstream_dns_file: ""
+  bootstrap_dns:
+    - 127.0.0.1:6053
+  fallback_dns: []
+  upstream_mode: parallel
+  upstream_timeout: 5s
+  cache_enabled: false
+  cache_optimistic: false
+  use_private_ptr_resolvers: false
+  local_ptr_upstreams: []
+  edns_client_subnet:
+    enabled: false
+    use_custom: false

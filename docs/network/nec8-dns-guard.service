@@ -1,0 +1,11 @@
+[Unit]
+Description=Route public plaintext DNS from Nec8 and Docker through the local resolver
+After=nftables.service
+Before=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nec8-dns-guard.nft
+ExecStop=/usr/sbin/nft delete table inet nec8_dns_guard
+[Install]
+WantedBy=multi-user.target

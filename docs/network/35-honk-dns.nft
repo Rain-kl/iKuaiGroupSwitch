@@ -1,0 +1,4 @@
+chain honk_dns_input {
+    type filter hook input priority -5; policy accept;
+    ip daddr 192.168.61.2 tcp dport 6053 ip saddr != 192.168.61.10 drop
+}

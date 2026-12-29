@@ -1,11 +1,13 @@
 # iKuaiGroupSwitch 需求文档
 
+> 新网络迁移、配置模板、DNS 防泄露验收和故障回滚见[家庭网络部署与恢复手册](network/README.md)。
+
 ## 1. 开发背景
 
 在当前家庭网络架构中：
 
 - **主路由与 DHCP 服务器**：爱快（`iKuai IK-Q3000`，`192.168.61.1`，系统版本 `4.0.318`），统一给局域网设备下发默认网关 `192.168.61.1` 与 DNS `192.168.61.10`。
-- **DNS 服务器**：`Nec8`（`192.168.61.10`），运行 AdGuardHome（`:53`）→ SmartDNS（`:6053`，纯 IP 加密 DoH/DoT 上游，明文仅作为 `-fallback` 回退）。
+- **DNS 服务器**：`Nec8`（`192.168.61.10`），运行 AdGuardHome（`:53`）→ SmartDNS（`:6053`，国内清单走直连 DoH/DoT，海外与未知域名经 Honk 代理解析，禁止直连回退）。
 - **旁路由与透明代理**：`Nec8 OpenWRT`（`192.168.61.2`，`ImmortalWrt 25.12.2`，内核 `6.12.103`），运行官方 `Honk`（`v0.1.0-beta.8`，TC eBPF 透明代理），并由 `keepalived` 维护高可用 VIP `192.168.61.3`。
 
 ### 现有痛点
@@ -23,7 +25,7 @@
 1. **看见网络中的所有设备**：整合爱快在线终端、DHCP 租约与 DHCP 静态绑定，展示设备名称、IP、MAC、连接方式（5G/2.4G/有线）、在线状态、实时速率/累计流量，以及「随机 MAC（私有无线局域网地址）」提示。
 2. **极简分组管理（核心职责）**：每台设备只有一个核心开关——**加入代理组 / 移出代理组**。
 3. **自动联动爱快分流**：
-   - 将设备加入代理组时：自动确保该 MAC 存在 DHCP 静态绑定（**保持原有网关/DNS 不变**，仅固定当前 IP）→ 将 IP 写入爱快 IP 对象（默认 `proxy_devices`）→ 确保指向 Honk IP（默认 `192.168.61.3`）的 LAN 下一跳五元组分流规则（默认 `proxy_to_honk`）已创建并启用。
+   - 将设备加入代理组时：自动确保该 MAC 存在 DHCP 静态绑定（**保持原有网关/DNS 不变**，仅固定当前 IP）→ 将 IP 写入爱快 IP 对象（默认 `proxy_devices`）→ 确保指向 Honk IP（本次实测 `192.168.61.2`，可选 VIP `192.168.61.3`）的 LAN 下一跳五元组分流规则（默认 `proxy_to_honk`）已创建并启用。
    - 将设备移出代理组时：从 `proxy_devices` 移除该 IP（同步更新规则中的源 IP 列表。若分组为空，先删除 `proxy_to_honk` 规则，避免爱快下发空源规则；已建静态绑定保留，避免 IP 抖动）。
    - 全程**秒级生效，无需设备重连 Wi-Fi**。
 4. **一键总开关 / 应急全直连**：支持一键暂停/恢复 `proxy_to_honk` 转发规则，当旁路由维护或故障时可立即让代理组全部回到直连。
@@ -146,7 +148,7 @@
 ## 6. 验收标准
 
 1. 项目目录 `/Users/ryan/Code/Rust/iKuaiGroupSwitch` 已初始化 Git，包含 `Agents.md` 与 `docs/requirements.md` 并完成首次提交。
-2. `cargo test` 全部通过（覆盖：iKuai JSON 解析、设备合并与去重、随机 MAC 检测、分组增删与空组停用规则、五元组规则构建、本地配置序列化）。
+2. `cargo test` 全部通过（覆盖：iKuai JSON 解析、设备合并与去重、随机 MAC 检测、分组增删与空组删除规则、五元组规则构建、本地配置序列化）。
 3. `cargo clippy --all-targets` 无警告（或无关键警告）。
 4. macOS 端：`cargo build --release` 成功生成可执行文件并能正常启动。
 5. Android 端：`cd android && ./gradlew assembleDebug` 成功生成包含 `arm64-v8a` `libikuai_group_switch.so` 与 `INTERNET` 权限的 APK（`app-debug.apk`）。

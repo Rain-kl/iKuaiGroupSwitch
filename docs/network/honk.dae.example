@@ -1,0 +1,40 @@
+# Merge these sections into the existing config. Supply the Proxy group separately.
+global {
+    lan_interface: br-lan
+    wan_interface: auto
+    data_dir: '/etc/honk/data'
+    tls_implementation: utls
+    bootstrap_resolver: '192.168.61.10:53'
+}
+
+dns {
+    bind: 'tcp://192.168.61.2:6053'
+    upstream {
+        smartdns: 'https://1.1.1.1/dns-query' -> Proxy
+        remote: 'https://8.8.8.8/dns-query' -> Proxy
+        domestic: 'https://223.5.5.5/dns-query' -> direct
+    }
+    node_host {
+        fallback: domestic
+    }
+    routing {
+        ingress(bind) -> smartdns
+        qtype(https, svcb) -> reject(nodata)
+        qname(geosite: cn) -> domestic
+        fallback: remote
+    }
+}
+
+routing {
+    pname(dnsmasq) -> direct(must)
+    dip(192.168.61.10) -> direct(must)
+    sip(192.168.61.10) -> direct(must)
+    dip(192.168.61.2) -> direct(must)
+    dip(192.168.61.3) -> direct(must)
+    sip(192.168.61.1) && dport(853, 784, 8853) -> Proxy(must)
+    sip(192.168.61.1) && dip(223.5.5.5, 223.6.6.6, 1.12.12.12, 120.53.53.53, 101.226.4.6, 119.29.29.29) && dport(443) -> Proxy(must)
+    dip(geoip: private, geoip: cn) && !dport(53) -> direct(must)
+    l4proto(udp) && dport(443) -> block
+    domain(geosite: cn) -> direct
+    fallback: Proxy
+}
